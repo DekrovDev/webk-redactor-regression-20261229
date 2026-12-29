@@ -33,11 +33,25 @@ test('uses the Draw tab to redact and send an attachment', async({page}) => {
   await editor.getByRole('tab', {name: 'Draw', exact: true}).click();
   const redact = editor.getByRole('button', {name: 'Hide personal data', exact: true});
   await expect(redact).toBeEnabled();
+  const toolRow = await redact.evaluate((row) => {
+    const previous = row.previousElementSibling!;
+    const next = row.nextElementSibling!;
+    return {
+      previous: previous.textContent?.trim(),
+      next: next.textContent?.trim(),
+      height: row.getBoundingClientRect().height,
+      neighborHeight: previous.getBoundingClientRect().height,
+      alignment: getComputedStyle(row).alignItems
+    };
+  });
+  expect(toolRow).toEqual({previous: 'Blur', next: 'Eraser', height: 48, neighborHeight: 48, alignment: 'center'});
   await redact.focus();
+  await page.waitForTimeout(650);
   await redact.press('Enter');
-  await expect(editor.getByRole('status')).toHaveText('Masks applied. Check the photo before sending.', {timeout: 60_000});
+  await expect(editor.getByRole('status')).toHaveText('Masks applied', {timeout: 60_000});
   const maskCanvas = editor.locator('.media-editor__redaction-canvas');
   await expect(maskCanvas).toBeVisible();
+  await page.waitForTimeout(750);
   await page.screenshot({path: '/scratch/evidence/native-draw.jpg', type: 'jpeg', quality: 87});
   await editor.getByRole('button', {name: 'Undo', exact: true}).click();
   await expect(maskCanvas).toHaveCount(0);
@@ -48,6 +62,7 @@ test('uses the Draw tab to redact and send an attachment', async({page}) => {
   await done.click();
   await expect(editor).toHaveCount(0, {timeout: 18_000});
   await expect(send).toBeEnabled();
+  await page.waitForTimeout(650);
   await page.evaluate(() => window.popupSandbox.calls().splice(0));
   await send.click();
   const [group] = await getSentGroups(page, 1);

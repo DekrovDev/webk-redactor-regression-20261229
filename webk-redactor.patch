@@ -280,10 +280,10 @@ index e792c9f..969412c 100644
      getResult: () => {
        return result ?? resultPromise;
 diff --git a/src/components/mediaEditor/mediaEditor.scss b/src/components/mediaEditor/mediaEditor.scss
-index 5e2e2b9..d53f794 100644
+index 5e2e2b9..51c4d8f 100644
 --- a/src/components/mediaEditor/mediaEditor.scss
 +++ b/src/components/mediaEditor/mediaEditor.scss
-@@ -1330,6 +1330,20 @@
+@@ -1330,6 +1330,38 @@
      }
    }
  
@@ -291,11 +291,29 @@ index 5e2e2b9..d53f794 100644
 +    pointer-events: none;
 +  }
 +
++  &__redaction-tool--applied {
++    opacity: 1;
++  }
++
++  &__redaction-icon {
++    flex: 0 0 84px;
++    display: flex;
++    align-items: center;
++    justify-content: flex-end;
++    padding-inline-end: 8px;
++    color: var(--primary-color);
++    font-size: 24px;
++  }
++
++  &__redaction-caption {
++    min-inline-size: 0;
++  }
++
 +  &__redaction-status {
 +    color: #bdbdbd;
-+    font-size: 13px;
-+    padding-inline: 8px;
-+
++    font-size: 12px;
++    font-weight: normal;
++    line-height: 16px;
 +    &:empty {
 +      display: none;
 +    }
@@ -327,16 +345,16 @@ index caacd86..6e6c94e 100644
                const result = await createFinalResult()
 diff --git a/src/components/mediaEditor/redactionLabels.ts b/src/components/mediaEditor/redactionLabels.ts
 new file mode 100644
-index 0000000..2df1856
+index 0000000..431c32e
 --- /dev/null
 +++ b/src/components/mediaEditor/redactionLabels.ts
 @@ -0,0 +1,9 @@
 +const redactionLabels = {
 +  'MediaEditor.Redaction.Hide': 'Hide personal data',
-+  'MediaEditor.Redaction.Scanning': 'Looking for personal data on this device…',
-+  'MediaEditor.Redaction.NoMatches': 'No matches found. Check the photo and cover anything that was missed.',
-+  'MediaEditor.Redaction.Unavailable': 'Could not scan this photo. You can still cover it with the pen.',
-+  'MediaEditor.Redaction.Review': 'Masks applied. Check the photo before sending.'
++  'MediaEditor.Redaction.Scanning': 'Scanning photo…',
++  'MediaEditor.Redaction.NoMatches': 'No matches found',
++  'MediaEditor.Redaction.Unavailable': 'Couldn’t scan photo',
++  'MediaEditor.Redaction.Review': 'Masks applied'
 +};
 +
 +export default redactionLabels;
@@ -378,7 +396,7 @@ index 0000000..ec2d10d
 +  ctx.restore();
 +}
 diff --git a/src/components/mediaEditor/tabs/brushTab.tsx b/src/components/mediaEditor/tabs/brushTab.tsx
-index b3c4c9d..e832349 100644
+index b3c4c9d..6bbd7b2 100644
 --- a/src/components/mediaEditor/tabs/brushTab.tsx
 +++ b/src/components/mediaEditor/tabs/brushTab.tsx
 @@ -4,17 +4,61 @@ import {BrushType, MediaEditorState, useMediaEditorContext} from '@components/me
@@ -446,29 +464,42 @@ index b3c4c9d..e832349 100644
  
    const savedBrushColors = {
      pen: createStoredColor(['colorByBrush', 'pen'], '#fe4438'),
-@@ -104,6 +148,22 @@ export default function BrushTab() {
+@@ -93,6 +137,9 @@ export default function BrushTab() {
+   );
  
-   return (
-     <>
+   const hasColor = () => editorState.currentBrush.brush in savedBrushColors;
++  const redactionLabel = () => I18n.strings.has('MediaEditor.Redaction.Hide') ?
++    I18n.format('MediaEditor.Redaction.Hide', true) :
++    redactionLabels['MediaEditor.Redaction.Hide'];
+ 
+   let timeoutId = 0;
+   function removeSizePreview() {
+@@ -149,6 +196,25 @@ export default function BrushTab() {
+       {brushButton(i18n('MediaEditor.Brushes.Brush'), <MarkerBrush />, 'brush')}
+       {brushButton(i18n('MediaEditor.Brushes.Neon'), <NeonBrush />, 'neon')}
+       {isBlurOffered && brushButton(i18n('MediaEditor.Brushes.Blur'), <BlurBrush />, 'blur')}
 +      <Show when={canRedactScreenshot && isBlurOffered}>
 +        <LargeButton
-+          class="media-editor__brush-button"
++          class="media-editor__redaction-tool"
++          classList={{'media-editor__redaction-tool--applied': !!mediaState.redactions.length}}
++          aria-label={redactionLabel()}
 +          disabled={editorState.isScanningScreenshot || !editorState.mediaSize || !!mediaState.redactions.length}
 +          onClick={() => void redactScreenshot()}
 +        >
-+          <div class="media-editor__brush-button-svg-wrapper" aria-hidden="true">{Icon('lock')}</div>
-+          {localizeRedaction('MediaEditor.Redaction.Hide')}
++          <div class="media-editor__redaction-icon" aria-hidden="true">{Icon('lock')}</div>
++          <div class="media-editor__redaction-caption">
++            {localizeRedaction('MediaEditor.Redaction.Hide')}
++            <div class="media-editor__redaction-status" role="status">
++              <Show when={mediaState.redactions.length} fallback={<Show when={redactionStatus()}>{(status) => localizeRedaction(status())}</Show>}>
++                {localizeRedaction('MediaEditor.Redaction.Review')}
++              </Show>
++            </div>
++          </div>
 +        </LargeButton>
-+        <div class="media-editor__redaction-status" role="status">
-+          <Show when={mediaState.redactions.length} fallback={<Show when={redactionStatus()}>{(status) => localizeRedaction(status())}</Show>}>
-+            {localizeRedaction('MediaEditor.Redaction.Review')}
-+          </Show>
-+        </div>
-+        <Space amount="16px" />
 +      </Show>
-       <div
-         style={{
-           transition: 'opacity .2s',
+       {brushButton(i18n('MediaEditor.Brushes.Eraser'), <EraserBrush />, 'eraser')}
+     </>
+   );
 diff --git a/src/components/popups/newMedia.tsx b/src/components/popups/newMedia.tsx
 index a28b5b9..6f34e2b 100644
 --- a/src/components/popups/newMedia.tsx
