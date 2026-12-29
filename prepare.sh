@@ -17,11 +17,11 @@ cp "$GITHUB_WORKSPACE/popupSandboxScreenshotRedactor.spec.ts" "$source_dir/e2e/"
 
 docker build --tag webk-verifier:local - <<'DOCKER'
 FROM mcr.microsoft.com/playwright@sha256:cf0daee9b994042e011bc29f20cdff1a9f682a039b43fcd738f7d8a9d3bcd9d6
-RUN curl --fail --silent --show-error https://nodejs.org/dist/v24.19.0/node-v24.19.0-linux-x64.tar.xz -o /tmp/node.tar.xz && \
-    echo '14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647  /tmp/node.tar.xz' | sha256sum -c && \
-    mkdir -p /opt/toolchain && tar -xJf /tmp/node.tar.xz --strip-components=1 -C /opt/toolchain && \
+RUN curl --fail --silent --show-error https://nodejs.org/dist/v24.19.0/node-v24.19.0-linux-x64.tar.gz -o /tmp/node.tar.gz && \
+    echo 'f625d97cd707df4ff96254916fbc5ff014f09c09effe5a1e0ca8f6d41a8789d4  /tmp/node.tar.gz' | sha256sum -c && \
+    mkdir -p /opt/toolchain && tar -xzf /tmp/node.tar.gz --strip-components=1 -C /opt/toolchain && \
     PATH=/opt/toolchain/bin:$PATH npm install --global --prefix /opt/toolchain --ignore-scripts pnpm@11.16.0 && \
-    rm /tmp/node.tar.xz
+    rm /tmp/node.tar.gz
 ENV PATH="/opt/toolchain/bin:/usr/local/bin:/usr/bin:/bin"
 DOCKER
 
