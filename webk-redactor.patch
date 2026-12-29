@@ -1,0 +1,185 @@
+diff --git a/src/components/popups/newMedia.tsx b/src/components/popups/newMedia.tsx
+index a28b5b9..5183f0e 100644
+--- a/src/components/popups/newMedia.tsx
++++ b/src/components/popups/newMedia.tsx
+@@ -1400,7 +1400,7 @@ export default function showNewMediaPopup(
+   async function performSend(force = false) {
+     // * the file to send doesn't exist yet, or what it goes as is not known yet: sent now, an animation would go as a
+     // * photo, and the price it takes off once known would be gone after the priced photos had gone
+-    if(fileConversions.size || pendingAnimationChecks.size) {
++    if(isMediaEditorOpen || fileConversions.size || pendingAnimationChecks.size) {
+       return;
+     }
+ 
+@@ -2063,6 +2063,7 @@ export default function showNewMediaPopup(
+             ButtonElement(itemCls, {icon: 'equalizer', ariaLabel: 'Edit', noRipple: true}) :
+             Icon('equalizer', itemCls);
+           equalizeIcon.addEventListener('click', async() => {
++            if(isMediaEditorOpen) return;
+             hideActiveActionsMenu();
+             MarkupTooltip.getInstance().hide();
+ 
+@@ -2101,6 +2102,13 @@ export default function showNewMediaPopup(
+           });
+         }
+ 
++        const redactAction = !isVideo && !params.isAnimated && !params.editResult &&
++          !isEditing() && !richMessageInsert && !ephemeralComposer && !willAttach.stars &&
++          file.size <= 25 * 1024 * 1024 && /^image\/(png|jpeg|webp)$/.test(file.type)
++          ? ButtonElement(itemCls, {icon: 'lock', ariaLabel: 'Popup.Attach.HidePersonalData', noRipple: true})
++          : undefined;
++        redactAction?.addEventListener('click', () => redactAttachment(file, params));
++
+         let spoilerToggle: HTMLElement | undefined;
+         if(!willAttach.stars) {
+           const toggle = Modes.a11y ?
+@@ -2140,7 +2148,7 @@ export default function showNewMediaPopup(
+           });
+         }
+ 
+-        actions.append(...[cancelBtn, equalizeIcon, spoilerToggle, deleteIcon].filter((el): el is HTMLElement => !!el));
++        actions.append(...[cancelBtn, equalizeIcon, redactAction, spoilerToggle, deleteIcon].filter((el): el is HTMLElement => !!el));
+ 
+         actions.style.left = bcr.left + bcr.width / 2 + 'px';
+         actions.style.top = bcr.bottom + 'px';
+@@ -2210,6 +2218,34 @@ export default function showNewMediaPopup(
+     return promise;
+   }
+ 
++  async function redactAttachment(file: File, params: SendFileParams) {
++    if(context.destroyed || isMediaEditorOpen || send.isPending() || !willAttach.sendFileDetails.includes(params)) return;
++    hideActiveActionsMenu();
++    isMediaEditorOpen = true;
++    updateConfirmLock();
++    const controller = new AbortController();
++    context.middlewareHelper.get().onDestroy(() => controller.abort());
++    try {
++      const {editScreenshot} = await import('@components/popups/screenshotRedactor');
++      if(controller.signal.aborted) return;
++      const title = i18n('Popup.Attach.HidePersonalData').textContent!;
++      const cancel = i18n('Cancel').textContent!;
++      const result = await editScreenshot(file, params.itemDiv.ownerDocument, title, cancel, controller.signal);
++      if(!result || context.destroyed) return;
++      const index = files.indexOf(file);
++      if(index === -1) return;
++      if(spoileredFiles.has(file)) spoileredFiles.add(result);
++      files[index] = result;
++      refocusedFile = result;
++      await attachFiles();
++    } catch {
++      if(!context.destroyed) toastNew({langPackKey: 'Popup.Attach.RedactionUnavailable'});
++    } finally {
++      isMediaEditorOpen = false;
++      if(!context.destroyed) updateConfirmLock();
++    }
++  }
++
+   function removeFile(params: SendFileParams) {
+     const idx = files.findIndex((file) => file === params.file);
+     if(idx < 0 || send.isPending()) return;
+@@ -3402,7 +3438,7 @@ export default function showNewMediaPopup(
+     const render = ++lastRender;
+     setMovesUnavailable(true);
+     cancelDrags();
+-    Promise.all(promises).then(() => {
++    return Promise.all(promises).then(() => {
+       if(context.destroyed) {
+         return false;
+       }
+diff --git a/src/components/popups/screenshotRedactor.ts b/src/components/popups/screenshotRedactor.ts
+new file mode 100644
+index 0000000..a7978a3
+--- /dev/null
++++ b/src/components/popups/screenshotRedactor.ts
+@@ -0,0 +1,78 @@
++export function editScreenshot(file: File, doc: Document, title: string, closeLabel: string, signal: AbortSignal) {
++  return new Promise<File | undefined>((resolve, reject) => {
++    if(signal.aborted) {
++      resolve(undefined);
++      return;
++    }
++
++    const url = new URL('./screenshot-redactor/index.html', doc.baseURI);
++    const dialog = doc.createElement('dialog');
++    const close = doc.createElement('button');
++    const frame = doc.createElement('iframe');
++    const channel = new MessageChannel();
++    const win = doc.defaultView!;
++    let timer: number | undefined;
++    close.type = 'button';
++    close.className = 'btn-primary btn-color-primary';
++    close.textContent = closeLabel;
++    frame.title = title;
++    frame.referrerPolicy = 'no-referrer';
++    frame.sandbox.add('allow-scripts', 'allow-same-origin');
++    dialog.setAttribute('aria-label', title);
++    dialog.style.cssText = 'inline-size:min(96vw,72rem);max-inline-size:none;border:0;border-radius:12px;padding:8px;background:#15182a;color:white';
++    close.style.marginBlockEnd = '8px';
++    frame.style.cssText = 'display:block;border:0;inline-size:100%;block-size:min(76dvh,48rem)';
++
++    const cleanup = () => {
++      signal.removeEventListener('abort', onAbort);
++      win.clearTimeout(timer);
++      channel.port1.close();
++      channel.port2.close();
++      dialog.close();
++      dialog.remove();
++    };
++    const cancel = () => {
++      cleanup();
++      resolve(undefined);
++    };
++    const fail = () => {
++      cleanup();
++      reject(new Error('Screenshot editor unavailable'));
++    };
++    const onAbort = () => cancel();
++
++    channel.port1.onmessage = ({data}) => {
++      if(data?.kind === 'ready') {
++        win.clearTimeout(timer);
++      } else if(data?.kind === 'apply' && data.blob instanceof Blob && data.blob.type === 'image/png' && data.blob.size > 0) {
++        const output = new File([data.blob], 'screenshot-redacted.png', {type: 'image/png'});
++        cleanup();
++        resolve(output);
++      }
++    };
++
++    frame.addEventListener('load', () => {
++      try {
++        const source = file.slice(0, file.size, file.type);
++        frame.contentWindow?.postMessage({kind: 'open-screenshot', source}, url.origin, [channel.port2]);
++      } catch {
++        fail();
++      }
++    }, {once: true});
++    close.addEventListener('click', cancel, {once: true});
++    dialog.addEventListener('cancel', (event) => {
++      event.preventDefault();
++      cancel();
++    });
++    signal.addEventListener('abort', onAbort, {once: true});
++    timer = win.setTimeout(fail, 15000);
++    frame.src = url.href;
++    dialog.append(close, frame);
++    doc.body.append(dialog);
++    try {
++      dialog.showModal();
++    } catch {
++      fail();
++    }
++  });
++}
+diff --git a/src/lang.ts b/src/lang.ts
+index 2562186..fa6c7d3 100644
+--- a/src/lang.ts
++++ b/src/lang.ts
+@@ -589,6 +589,8 @@ const lang = {
+   'Popup.Attach.RemoveSpoilers': 'Remove all spoilers',
+   'Popup.Attach.MoveEarlier': 'Move earlier',
+   'Popup.Attach.MoveLater': 'Move later',
++  'Popup.Attach.HidePersonalData': 'Hide personal data',
++  'Popup.Attach.RedactionUnavailable': 'Could not open this screenshot in the redactor.',
+   'Popup.Attach.FileActions': 'File actions',
+   'Popup.Attach.ItemPosition': '%1$s, %2$d of %3$d',
+   'Popup.Attach.Moved': 'Moved to %1$d of %2$d',

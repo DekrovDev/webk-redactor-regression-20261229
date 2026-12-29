@@ -1,0 +1,38 @@
+name: Web K screenshot redaction regression
+on:
+  push:
+    branches: [codex/webk-send-regression]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webk-screenshot-regression
+  cancel-in-progress: false
+
+jobs:
+  attachment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned public sources and test toolchain
+        shell: bash
+        run: bash prepare.sh
+      - name: Run real client UI with network disabled
+        shell: bash
+        run: bash verify.sh
+      - name: Upload the synthetic attachment and captured browser video
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: webk-redaction-evidence
+          retention-days: 3
+          if-no-files-found: warn
+          path: |
+            evidence/webk-attachment.webm
+            evidence/mock-send-payload.png
+            evidence/browser-failure.txt
