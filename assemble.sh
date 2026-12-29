@@ -15,6 +15,7 @@ timeout 11m docker run --rm --network none --read-only --memory 9g --memory-swap
     cd /scratch/client
     node_modules/.bin/vite build --sourcemap false --outDir /scratch/live
   '
+cp -an "$RUNNER_TEMP/webk-source/public/." "$run/live/"
 test -s "$run/live/index.html"
 test -s "$run/live/screenshot-redactor/index.html"
 if find "$run/live" -type l -print -quit | grep -q .; then exit 1; fi
