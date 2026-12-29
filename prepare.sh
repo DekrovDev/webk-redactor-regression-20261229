@@ -25,8 +25,9 @@ RUN curl --fail --silent --show-error https://nodejs.org/dist/v24.19.0/node-v24.
 ENV PATH="/opt/toolchain/bin:/usr/local/bin:/usr/bin:/bin"
 DOCKER
 
-# Fetch packages without executing the project or package lifecycle hooks.
-docker run --rm --user "$(id -u):$(id -g)" -v "$source_dir:/source:ro" \
-  -v "$RUNNER_TEMP/webk-store:/pkg" -w /pkg webk-verifier:local \
+# Materialize the locked dependencies while registry access is available.
+# No project or package lifecycle hook runs in this provisioning step.
+docker run --rm --user "$(id -u):$(id -g)" -v "$source_dir:/source" \
+  -v "$RUNNER_TEMP/webk-store:/pkg" -w /source webk-verifier:local \
   env -i HOME=/pkg PATH=/opt/toolchain/bin:/usr/local/bin:/usr/bin:/bin \
-  bash -c 'cp /source/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml} .; cp -r /source/patches .; pnpm fetch --ignore-scripts --store-dir /pkg/store'
+  pnpm install --frozen-lockfile --ignore-scripts --store-dir /pkg/store
