@@ -26,7 +26,8 @@ test('sends the flattened screenshot through the attachment composer', async({pa
     const actions = page.locator('.popup-item-media-action-menu').last();
     await expect(actions).toBeVisible({timeout: 8_000});
     console.info('Attachment actions:', await actions.ariaSnapshot());
-    await actions.locator('button').filter({has: page.locator('.tgico-lock')}).click({timeout: 8_000});
+    await actions.locator('button[aria-label="Hide personal data"], button[aria-label="Popup.Attach.HidePersonalData"]')
+    .click({timeout: 8_000});
     await expect(page.locator('dialog:has(iframe)')).toBeVisible();
     await expect(send).toBeDisabled();
   };
