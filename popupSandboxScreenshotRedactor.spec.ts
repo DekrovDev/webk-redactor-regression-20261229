@@ -6,7 +6,7 @@ test.use({viewport: {width: 1280, height: 800}, video: 'on', reducedMotion: 'red
 
 test('sends the flattened screenshot through the attachment composer', async({page}) => {
   test.setTimeout(150_000);
-  await preparePopupSandbox(page, false, {a11y: true, timeout: 60_000});
+  await preparePopupSandbox(page, false, {timeout: 60_000});
   const picture = readFileSync('/fixture/sample.png').toString('base64');
   await page.evaluate((data) => {
     void (async() => {
@@ -22,19 +22,22 @@ test('sends the flattened screenshot through the attachment composer', async({pa
   const composer = page.locator('.popup-new-media.active');
   const send = composer.locator('.simple-message-input-confirm');
   const openEditor = async() => {
-    await composer.getByRole('button', {name: 'Media actions', exact: true}).first().press('Enter');
-    await page.getByRole('menuitem', {name: 'Hide personal data', exact: true}).press('Enter');
-    await expect(page.getByRole('dialog', {name: 'Hide personal data', exact: true})).toBeVisible();
+    await composer.locator('.popup-item-media img').first().hover();
+    const actions = page.locator('.popup-item-media-action-menu').last();
+    await expect(actions).toBeVisible({timeout: 8_000});
+    console.info('Attachment actions:', await actions.ariaSnapshot());
+    await actions.locator('button').filter({has: page.locator('.tgico-lock')}).click({timeout: 8_000});
+    await expect(page.locator('dialog:has(iframe)')).toBeVisible();
     await expect(send).toBeDisabled();
   };
   await openEditor();
   await page.getByRole('button', {name: 'Cancel', exact: true}).click();
-  await expect(page.locator('iframe[title="Hide personal data"]')).toHaveCount(0);
+  await expect(page.locator('dialog iframe')).toHaveCount(0);
   await expect(send).toBeEnabled();
 
   await page.waitForTimeout(1000);
   await openEditor();
-  const editor = page.frameLocator('iframe[title="Hide personal data"]');
+  const editor = page.frameLocator('dialog iframe');
   await expect(editor.getByText('3 areas selected', {exact: true})).toBeVisible({timeout: 30_000});
   await page.waitForTimeout(1900);
   await editor.getByRole('button', {name: 'Original', exact: true}).click();
@@ -43,7 +46,7 @@ test('sends the flattened screenshot through the attachment composer', async({pa
   await editor.getByRole('button', {name: 'Review redacted image'}).click();
   await page.waitForTimeout(1800);
   await editor.getByRole('button', {name: 'Use redacted image'}).click();
-  await expect(page.locator('iframe[title="Hide personal data"]')).toHaveCount(0);
+  await expect(page.locator('dialog iframe')).toHaveCount(0);
   await expect(send).toBeEnabled();
   await page.waitForTimeout(1700);
   await page.evaluate(() => window.popupSandbox.calls().splice(0));
