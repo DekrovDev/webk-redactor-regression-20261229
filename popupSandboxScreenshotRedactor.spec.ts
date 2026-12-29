@@ -4,9 +4,9 @@ import {getSentGroups, preparePopupSandbox} from './popupSandbox.helpers';
 
 test.use({viewport: {width: 1280, height: 800}, video: 'on', reducedMotion: 'reduce'});
 
-test('sends the flattened screenshot through the attachment composer', async({page}) => {
-  test.setTimeout(150_000);
-  await preparePopupSandbox(page, false, {timeout: 60_000});
+test('uses the Draw tab to redact and send an attachment', async({page}) => {
+  test.setTimeout(180_000);
+  await preparePopupSandbox(page, false, {a11y: true, timeout: 80_000});
   const picture = readFileSync('/fixture/sample.png').toString('base64');
   await page.evaluate((data) => {
     void (async() => {
@@ -21,40 +21,33 @@ test('sends the flattened screenshot through the attachment composer', async({pa
   }, picture);
   const composer = page.locator('.popup-new-media.active');
   const send = composer.locator('.simple-message-input-confirm');
-  const openEditor = async() => {
-    await composer.locator('.popup-item-media img').first().hover();
-    const actions = page.locator('.popup-item-media-action-menu').last();
-    await expect(actions).toBeVisible({timeout: 8_000});
-    console.info('Attachment actions:', await actions.ariaSnapshot());
-    await actions.locator('button[aria-label="Hide personal data"], button[aria-label="Popup.Attach.HidePersonalData"]')
-    .click({timeout: 8_000});
-    await expect(page.locator('dialog:has(iframe)')).toBeVisible();
-    await expect(send).toBeDisabled();
-  };
-  await openEditor();
-  await page.getByRole('button', {name: 'Cancel', exact: true}).click();
-  await expect(page.locator('dialog iframe')).toHaveCount(0);
-  await expect(send).toBeEnabled();
+  await composer.locator('.popup-item-media img').first().hover();
+  await page.locator('.popup-item-media-action-menu').last().getByRole('button', {name: 'Edit', exact: true}).click();
 
-  await page.waitForTimeout(1000);
-  await openEditor();
-  const editor = page.frameLocator('dialog iframe');
-  await expect(editor.getByText('3 areas selected', {exact: true})).toBeVisible({timeout: 30_000});
-  await page.waitForTimeout(1900);
-  await editor.getByRole('button', {name: 'Original', exact: true}).click();
-  await page.waitForTimeout(1800);
-  await editor.getByRole('button', {name: 'Preview', exact: true}).click();
-  await editor.getByRole('button', {name: 'Review redacted image'}).click();
-  await page.waitForTimeout(1800);
-  await editor.getByRole('button', {name: 'Use redacted image'}).click();
-  await expect(page.locator('dialog iframe')).toHaveCount(0);
+  const editor = page.locator('.media-editor__overlay');
+  await expect(editor).toHaveAttribute('aria-busy', 'false', {timeout: 15_000});
+  await editor.getByRole('tab', {name: 'Draw', exact: true}).click();
+  const redact = editor.getByRole('button', {name: 'Hide personal data', exact: true});
+  await expect(redact).toBeEnabled();
+  await redact.focus();
+  await redact.press('Enter');
+  await expect(editor.getByRole('status')).toHaveText('Masks applied. Check the photo before sending.', {timeout: 60_000});
+  const maskCanvas = editor.locator('.media-editor__redaction-canvas');
+  await expect(maskCanvas).toBeVisible();
+  await page.screenshot({path: '/scratch/evidence/native-draw.jpg', type: 'jpeg', quality: 87});
+  await editor.getByRole('button', {name: 'Undo', exact: true}).click();
+  await expect(maskCanvas).toHaveCount(0);
+  await editor.getByRole('button', {name: 'Redo', exact: true}).click();
+  await expect(maskCanvas).toBeVisible();
+  await editor.locator('.media-editor__topbar-done').click();
+  await expect(editor).toHaveCount(0, {timeout: 18_000});
   await expect(send).toBeEnabled();
-  await page.waitForTimeout(1700);
   await page.evaluate(() => window.popupSandbox.calls().splice(0));
   await send.click();
   const [group] = await getSentGroups(page, 1);
   expect(group.files).toHaveLength(1);
-  expect(group.files[0].name).toBe('screenshot-redacted.png');
+  expect(group.files[0].name).toMatch(/\.jpg$/);
+
   const result = await page.evaluate(async() => {
     const sent = window.popupSandbox.calls().find((call) =>
       call.manager === 'appMessagesManager' && call.method === 'sendGrouped');
@@ -67,8 +60,8 @@ test('sends the flattened screenshot through the attachment composer', async({pa
     const pixels = points.map(([x, y]) => Array.from(context.getImageData(
       Math.round(x * bitmap.width / 1320), Math.round(y * bitmap.height / 862), 1, 1
     ).data));
-    const blob = await canvas.convertToBlob({type: 'image/png'});
-    return {pixels, file: Array.from(new Uint8Array(await blob.arrayBuffer()))};
+    const payload = await canvas.convertToBlob({type: 'image/png'});
+    return {pixels, file: Array.from(new Uint8Array(await payload.arrayBuffer()))};
   });
   for(const pixel of result.pixels.slice(0, 3)) {
     expect(pixel[0]).toBeLessThan(45);
@@ -77,5 +70,4 @@ test('sends the flattened screenshot through the attachment composer', async({pa
   }
   expect(result.pixels[3][0]).toBeGreaterThan(220);
   writeFileSync('/scratch/evidence/mock-send-payload.png', Buffer.from(result.file));
-  await page.waitForTimeout(1300);
 });

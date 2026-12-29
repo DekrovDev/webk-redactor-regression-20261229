@@ -1,5 +1,442 @@
+diff --git a/src/components/mediaEditor/canvas/mainCanvas.tsx b/src/components/mediaEditor/canvas/mainCanvas.tsx
+index 58fd67c..e5a19c6 100644
+--- a/src/components/mediaEditor/canvas/mainCanvas.tsx
++++ b/src/components/mediaEditor/canvas/mainCanvas.tsx
+@@ -2,6 +2,7 @@ import BrushCanvas from '@components/mediaEditor/canvas/brushCanvas';
+ import CropHandles from '@components/mediaEditor/canvas/cropHandles';
+ import ImageCanvas from '@components/mediaEditor/canvas/imageCanvas';
+ import PreviewBrushSize from '@components/mediaEditor/canvas/previewBrushSize';
++import RedactionCanvas from '@components/mediaEditor/canvas/redactionCanvas';
+ import ResizableLayers from '@components/mediaEditor/canvas/resizableLayers';
+ import RotationWheel from '@components/mediaEditor/canvas/rotationWheel';
+ import useFinalTransform from '@components/mediaEditor/canvas/useFinalTransform';
+@@ -15,7 +16,7 @@ import {onCleanup, onMount, Show} from 'solid-js';
+ 
+ export default function MainCanvas() {
+   let container!: HTMLDivElement;
+-  const {editorState, mediaType} = useMediaEditorContext()!;
++  const {editorState, mediaState, mediaType} = useMediaEditorContext()!;
+ 
+   useFinalTransform();
+ 
+@@ -53,6 +54,9 @@ export default function MainCanvas() {
+         <ImageCanvas />
+         <Show when={editorState.isReady}>
+           <BrushCanvas />
++          <Show when={mediaState.redactions.length}>
++            <RedactionCanvas />
++          </Show>
+           <ResizableLayers />
+           <PreviewBrushSize />
+           {/* WTF ref causes infinite loop when passed without callback */}
+diff --git a/src/components/mediaEditor/canvas/redactionCanvas.tsx b/src/components/mediaEditor/canvas/redactionCanvas.tsx
+new file mode 100644
+index 0000000..249693d
+--- /dev/null
++++ b/src/components/mediaEditor/canvas/redactionCanvas.tsx
+@@ -0,0 +1,23 @@
++import {useMediaEditorContext} from '@components/mediaEditor/context';
++import {drawRedactions} from '@components/mediaEditor/redactions';
++import {createEffect} from 'solid-js';
++
++export default function RedactionCanvas() {
++  const {editorState, mediaState} = useMediaEditorContext()!;
++  const canvas = (
++    <canvas
++      class="media-editor__redaction-canvas"
++      aria-hidden="true"
++      width={(editorState.canvasSize?.[0] ?? 0) * editorState.pixelRatio}
++      height={(editorState.canvasSize?.[1] ?? 0) * editorState.pixelRatio}
++    />
++  ) as HTMLCanvasElement;
++  const ctx = canvas.getContext('2d')!;
++
++  createEffect(() => {
++    ctx.clearRect(0, 0, canvas.width, canvas.height);
++    if(editorState.mediaSize) drawRedactions(ctx, mediaState.redactions, editorState.mediaSize, editorState.finalTransform);
++  });
++
++  return canvas;
++}
+diff --git a/src/components/mediaEditor/context.ts b/src/components/mediaEditor/context.ts
+index 2432053..2ceabf0 100644
+--- a/src/components/mediaEditor/context.ts
++++ b/src/components/mediaEditor/context.ts
+@@ -2,6 +2,7 @@ import {AdjustmentKey, adjustmentsConfig} from '@components/mediaEditor/adjustme
+ import {BrushDrawnLine} from '@components/mediaEditor/canvas/brushPainter';
+ import {FinalTransform} from '@components/mediaEditor/canvas/useFinalTransform';
+ import type {MediaEditorProps} from '@components/mediaEditor/mediaEditor';
++import type {Redaction} from '@components/mediaEditor/redactions';
+ import {MediaType, NumberPair, ResizableLayer, StickerRenderingInfo, TextLayerInfo} from '@components/mediaEditor/types';
+ import {approximateDeepEqual, brushDefaults, textLayerInfoDefaults, traverseObjectDeep} from '@components/mediaEditor/utils';
+ import {RenderingPayload} from '@components/mediaEditor/webgl/initWebGL';
+@@ -31,6 +32,7 @@ type EditingMediaStateWithoutHistory = {
+ 
+   resizableLayers: ResizableLayer[];
+   brushDrawnLines: BrushDrawnLine[];
++  redactions: Redaction[];
+ };
+ 
+ export type EditingMediaState = EditingMediaStateWithoutHistory & {
+@@ -91,6 +93,7 @@ export type MediaEditorState = {
+   isAdjusting: boolean;
+   isMoving: boolean;
+   isPlaying: boolean;
++  isScanningScreenshot: boolean;
+ };
+ 
+ export enum SetVideoTimeFlags {
+@@ -127,6 +130,7 @@ const getDefaultEditingMediaState = (): EditingMediaState => ({
+ 
+   resizableLayers: [],
+   brushDrawnLines: [],
++  redactions: [],
+ 
+   history: [],
+   redoHistory: []
+@@ -162,7 +166,8 @@ const getDefaultMediaEditorState = (): MediaEditorState => ({
+ 
+   isAdjusting: false,
+   isMoving: false,
+-  isPlaying: false
++  isPlaying: false,
++  isScanningScreenshot: false
+ });
+ 
+ export type MediaEditorContextValue = {
+@@ -178,6 +183,7 @@ export type MediaEditorContextValue = {
+   dontCreatePreview: boolean;
+   imageType?: 'image/jpeg' | 'image/png';
+   imageQuality?: number;
++  canRedactScreenshot: boolean;
+ 
+   mediaState: Store<EditingMediaState>;
+   editorState: Store<MediaEditorState>;
+@@ -197,6 +203,7 @@ export function createContextValue(props: MediaEditorProps): MediaEditorContextV
+     structuredClone(props.editingMediaState) :
+     getDefaultEditingMediaState();
+ 
++  mediaStateInit.redactions ??= [];
+   const mediaStateInitClone = structuredClone(mediaStateInit);
+ 
+ 
+@@ -260,12 +267,13 @@ export function createContextValue(props: MediaEditorProps): MediaEditorContextV
+     dontCreatePreview: props.dontCreatePreview || false,
+     imageType: props.imageType,
+     imageQuality: props.imageQuality,
++    canRedactScreenshot: !!props.canRedactScreenshot,
+ 
+     mediaState,
+     editorState,
+     actions,
+ 
+-    canFinish: createMemo(() => props.canFinishWithoutChanges || hasModifications()),
++    canFinish: createMemo(() => !editorState.isScanningScreenshot && (props.canFinishWithoutChanges || hasModifications())),
+     hasModifications,
+ 
+     // Seed layer IDs afresh because undo history from an earlier editor instance can still hold layer IDs.
+diff --git a/src/components/mediaEditor/finalRender/createFinalResult.ts b/src/components/mediaEditor/finalRender/createFinalResult.ts
+index e3d3527..76ee390 100644
+--- a/src/components/mediaEditor/finalRender/createFinalResult.ts
++++ b/src/components/mediaEditor/finalRender/createFinalResult.ts
+@@ -8,6 +8,7 @@ import {logger} from '@lib/logger';
+ import BrushPainter from '@components/mediaEditor/canvas/brushPainter';
+ import {useCropOffset} from '@components/mediaEditor/canvas/useCropOffset';
+ import {EditingMediaState, useMediaEditorContext} from '@components/mediaEditor/context';
++import {drawRedactions} from '@components/mediaEditor/redactions';
+ import {NumberPair} from '@components/mediaEditor/types';
+ import {checkIfHasAnimatedStickers, cleanupWebGl, getDrawOptions, snapToAvailableQuality} from '@components/mediaEditor/utils';
+ import {draw} from '@components/mediaEditor/webgl/draw';
+@@ -51,6 +52,7 @@ export async function createFinalResult(): Promise<MediaEditorFinalResult> {
+   if(!context) throw new Error('MediaEditorContext is not available');
+   const {editorState, mediaState, mediaSrc, mediaType, canImageResultInGIF} = context;
+   const {resizableLayers, adjustments} = mediaState;
++  const redactions = structuredClone(unwrap(mediaState.redactions));
+ 
+   const owner = getOwner();
+ 
+@@ -187,6 +189,9 @@ export async function createFinalResult(): Promise<MediaEditorFinalResult> {
+   const brushPainter = new BrushPainter({targetCanvas: brushCanvas, imageCanvas});
+   brushPainter.saveLastLine();
+   scaledLines.forEach((line) => brushPainter.drawLine(line));
++  if(redactions.length) {
++    drawRedactions(brushCanvas.getContext('2d')!, redactions, [payload.media.width, payload.media.height], finalTransform);
++  }
+ 
+   const resultCanvas = document.createElement('canvas');
+   resultCanvas.width = scaledWidth;
+@@ -221,6 +226,7 @@ export async function createFinalResult(): Promise<MediaEditorFinalResult> {
+         imageCanvas,
+         resultCanvas,
+         brushCanvas,
++        redactions,
+         ctx
+       }));
+ 
+@@ -237,6 +243,8 @@ export async function createFinalResult(): Promise<MediaEditorFinalResult> {
+   let renderResult: Awaited<typeof renderPromise>;
+   try {
+     renderResult = await renderPromise;
++    // The attachment composer discards a failed asynchronous edit and falls back to the original.
++    if(redactions.length) await renderResult?.getResult();
+   } catch(err) {
+     cleanupWebGl(gl);
+     throw err;
+@@ -265,6 +273,6 @@ export async function createFinalResult(): Promise<MediaEditorFinalResult> {
+     width: scaledWidth,
+     height: scaledHeight,
+     originalSize: [payload.media.width, payload.media.height],
+-    editingMediaState: structuredClone(unwrap(mediaState))
++    editingMediaState: {...structuredClone(unwrap(mediaState)), redactions}
+   };
+ }
+diff --git a/src/components/mediaEditor/finalRender/generateVideoPreview.ts b/src/components/mediaEditor/finalRender/generateVideoPreview.ts
+index 66c8869..ecb9e8e 100644
+--- a/src/components/mediaEditor/finalRender/generateVideoPreview.ts
++++ b/src/components/mediaEditor/finalRender/generateVideoPreview.ts
+@@ -3,6 +3,8 @@ import {canvasToOptionalBlob} from '@helpers/canvas/canvasToBlob';
+ import {useCropOffset} from '@components/mediaEditor/canvas/useCropOffset';
+ import useProcessPoint from '@components/mediaEditor/canvas/useProcessPoint';
+ import {useMediaEditorContext} from '@components/mediaEditor/context';
++import {drawRedactions, Redaction} from '@components/mediaEditor/redactions';
++import type {NumberPair} from '@components/mediaEditor/types';
+ import {snapToViewport} from '@components/mediaEditor/utils';
+ import drawStickerLayer from '@components/mediaEditor/finalRender/drawStickerLayer';
+ import drawTextLayer from '@components/mediaEditor/finalRender/drawTextLayer';
+@@ -11,20 +13,22 @@ import drawTextLayer from '@components/mediaEditor/finalRender/drawTextLayer';
+ type Args = {
+   scaledWidth: number;
+   scaledHeight: number;
++  redactions?: Redaction[];
+ };
+ 
+-export async function generateVideoPreview({scaledWidth, scaledHeight}: Args) {
++export async function generateVideoPreview({scaledWidth, scaledHeight, redactions}: Args) {
+   const context = useMediaEditorContext();
+   if(!context) throw new Error('MediaEditorContext is not available');
+ 
+   const {
+     editorState: {
+-      canvasSize, imageCanvas, brushCanvas, currentTab, stickersLayersInfo, finalTransform: {scale}
++      canvasSize, imageCanvas, brushCanvas, currentTab, stickersLayersInfo, finalTransform, pixelRatio, mediaSize
+     },
+     mediaState: {
+       resizableLayers, rotation
+     }
+   } = context;
++  const {scale} = finalTransform;
+ 
+   if(!canvasSize || !imageCanvas) throw new Error('Media editor canvas is not initialized');
+   const [cw, ch] = canvasSize;
+@@ -51,6 +55,13 @@ export async function generateVideoPreview({scaledWidth, scaledHeight}: Args) {
+ 
+   mirrorCtx.drawImage(imageCanvas, 0, 0, cw, ch);
+   if(brushCanvas) mirrorCtx.drawImage(brushCanvas, 0, 0, cw, ch);
++  if(redactions?.length && mediaSize) {
++    drawRedactions(mirrorCtx, redactions, mediaSize, {
++      ...finalTransform,
++      scale: finalTransform.scale / pixelRatio,
++      translation: finalTransform.translation.map(value => value / pixelRatio) as NumberPair
++    });
++  }
+ 
+   const processedLayers = unwrap(resizableLayers).map(layer => ({
+     ...layer,
+diff --git a/src/components/mediaEditor/finalRender/renderToVideoGIF.ts b/src/components/mediaEditor/finalRender/renderToVideoGIF.ts
+index e792c9f..d974b92 100644
+--- a/src/components/mediaEditor/finalRender/renderToVideoGIF.ts
++++ b/src/components/mediaEditor/finalRender/renderToVideoGIF.ts
+@@ -5,6 +5,7 @@ import noop from '@helpers/noop';
+ import {fillWhite} from '@helpers/canvas/fillUnderJpeg';
+ 
+ import {useMediaEditorContext} from '@components/mediaEditor/context';
++import type {Redaction} from '@components/mediaEditor/redactions';
+ import {delay} from '@components/mediaEditor/utils';
+ 
+ import {FRAMES_PER_SECOND} from '@components/mediaEditor/finalRender/constants';
+@@ -23,6 +24,7 @@ type Args = {
+   ctx: CanvasRenderingContext2D;
+   imageCanvas: HTMLCanvasElement;
+   brushCanvas: HTMLCanvasElement;
++  redactions: Redaction[];
+   resultCanvas: HTMLCanvasElement;
+ };
+ 
+@@ -33,6 +35,7 @@ export default async function renderToVideoGIF({
+   ctx,
+   imageCanvas,
+   brushCanvas,
++  redactions,
+   resultCanvas
+ }: Args) {
+   const owner = getOwner();
+@@ -133,7 +136,7 @@ export default async function renderToVideoGIF({
+   resultPromise.then((value) => (result = value)).catch(noop);
+ 
+   return {
+-    preview: dontCreatePreview ? undefined : await runWithOwner(owner, () => generateVideoPreview({scaledWidth, scaledHeight})),
++    preview: dontCreatePreview ? undefined : await runWithOwner(owner, () => generateVideoPreview({scaledWidth, scaledHeight, redactions})),
+     isVideo: true,
+     getResult: () => {
+       return result ?? resultPromise;
+diff --git a/src/components/mediaEditor/mediaEditor.scss b/src/components/mediaEditor/mediaEditor.scss
+index 5e2e2b9..d53f794 100644
+--- a/src/components/mediaEditor/mediaEditor.scss
++++ b/src/components/mediaEditor/mediaEditor.scss
+@@ -1330,6 +1330,20 @@
+     }
+   }
+ 
++  &__redaction-canvas {
++    pointer-events: none;
++  }
++
++  &__redaction-status {
++    color: #bdbdbd;
++    font-size: 13px;
++    padding-inline: 8px;
++
++    &:empty {
++      display: none;
++    }
++  }
++
+   &__brush-canvas {
+     position: absolute;
+     top: 0;
+diff --git a/src/components/mediaEditor/mediaEditor.tsx b/src/components/mediaEditor/mediaEditor.tsx
+index caacd86..0bd15e9 100644
+--- a/src/components/mediaEditor/mediaEditor.tsx
++++ b/src/components/mediaEditor/mediaEditor.tsx
+@@ -42,6 +42,7 @@ export type MediaEditorProps = {
+   initialTab?: string;
+   imageType?: 'image/jpeg' | 'image/png';
+   imageQuality?: number;
++  canRedactScreenshot?: boolean;
+ };
+ 
+ export function MediaEditor(props: MediaEditorProps) {
+diff --git a/src/components/mediaEditor/redactions.ts b/src/components/mediaEditor/redactions.ts
+new file mode 100644
+index 0000000..ec2d10d
+--- /dev/null
++++ b/src/components/mediaEditor/redactions.ts
+@@ -0,0 +1,31 @@
++import type {FinalTransform} from '@components/mediaEditor/canvas/useFinalTransform';
++import type {NumberPair} from '@components/mediaEditor/types';
++
++export type Redaction = {x0: number; y0: number; x1: number; y1: number};
++
++type Scanner = {
++  scanScreenshot: (blob: Blob, signal: AbortSignal) => Promise<Redaction[]>;
++};
++
++export async function scanScreenshot(blob: Blob, signal: AbortSignal) {
++  const url = new URL('./screenshot-redactor/scan.mjs', document.baseURI).href;
++  const scanner: Scanner = await import(/* @vite-ignore */ url);
++  return scanner.scanScreenshot(blob, signal);
++}
++
++export function drawRedactions(
++  ctx: CanvasRenderingContext2D,
++  redactions: Redaction[],
++  [width, height]: NumberPair,
++  transform: FinalTransform
++) {
++  ctx.save();
++  ctx.translate(ctx.canvas.width / 2 + transform.translation[0], ctx.canvas.height / 2 + transform.translation[1]);
++  ctx.rotate(transform.rotation);
++  ctx.scale(transform.scale * transform.flip[0], transform.scale * transform.flip[1]);
++  ctx.fillStyle = '#181329';
++  for(const {x0, y0, x1, y1} of redactions) {
++    ctx.fillRect((x0 - 0.5) * width, (y0 - 0.5) * height, (x1 - x0) * width, (y1 - y0) * height);
++  }
++  ctx.restore();
++}
+diff --git a/src/components/mediaEditor/tabs/brushTab.tsx b/src/components/mediaEditor/tabs/brushTab.tsx
+index b3c4c9d..bae0e4c 100644
+--- a/src/components/mediaEditor/tabs/brushTab.tsx
++++ b/src/components/mediaEditor/tabs/brushTab.tsx
+@@ -4,9 +4,11 @@ import {BrushType, MediaEditorState, useMediaEditorContext} from '@components/me
+ import {createStoredColor} from '@components/mediaEditor/createStoredColor';
+ import LargeButton from '@components/mediaEditor/largeButton';
+ import RangeInput from '@components/mediaEditor/rangeInput';
++import {scanScreenshot} from '@components/mediaEditor/redactions';
++import Icon from '@components/icon';
+ import Space from '@components/space';
+-import {i18n} from '@lib/langPack';
+-import {createEffect, JSX, untrack} from 'solid-js';
++import {i18n, LangPackKey} from '@lib/langPack';
++import {createEffect, createSignal, JSX, onCleanup, Show, untrack} from 'solid-js';
+ import {createStoredValue, Optional} from '../createStoredValue';
+ import {brushDefaults} from '../utils';
+ 
+@@ -14,7 +16,39 @@ const brushSizeMin = 2;
+ const brushSizeMax = 32;
+ 
+ export default function BrushTab() {
+-  const {editorState, mediaType} = useMediaEditorContext()!;
++  const {actions, canRedactScreenshot, editorState, getMediaBlob, mediaState, mediaType} = useMediaEditorContext()!;
++  const [redactionStatus, setRedactionStatus] = createSignal<LangPackKey>();
++  const redactionController = new AbortController();
++  onCleanup(() => {
++    redactionController.abort();
++    editorState.isScanningScreenshot = false;
++  });
++
++  async function redactScreenshot() {
++    if(editorState.isScanningScreenshot || mediaState.redactions.length || !editorState.mediaSize) return;
++    editorState.isScanningScreenshot = true;
++    setRedactionStatus('MediaEditor.Redaction.Scanning');
++    const signal = redactionController.signal;
++    try {
++      const blob = await getMediaBlob();
++      if(!blob) throw new Error('Screenshot unavailable');
++      const masks = await scanScreenshot(blob, signal);
++      if(signal.aborted) return;
++      if(!masks.length) {
++        setRedactionStatus('MediaEditor.Redaction.NoMatches');
++        return;
++      }
++
++      const oldValue = mediaState.redactions;
++      mediaState.redactions = masks;
++      actions.pushToHistory({path: ['redactions'], newValue: masks, oldValue});
++      setRedactionStatus(undefined);
++    } catch {
++      if(!signal.aborted) setRedactionStatus('MediaEditor.Redaction.Unavailable');
++    } finally {
++      if(!signal.aborted) editorState.isScanningScreenshot = false;
++    }
++  }
+ 
+   const savedBrushColors = {
+     pen: createStoredColor(['colorByBrush', 'pen'], '#fe4438'),
+@@ -104,6 +138,22 @@ export default function BrushTab() {
+ 
+   return (
+     <>
++      <Show when={canRedactScreenshot && isBlurOffered}>
++        <LargeButton
++          class="media-editor__brush-button"
++          disabled={editorState.isScanningScreenshot || !editorState.mediaSize || !!mediaState.redactions.length}
++          onClick={() => void redactScreenshot()}
++        >
++          <div class="media-editor__brush-button-svg-wrapper" aria-hidden="true">{Icon('lock')}</div>
++          {i18n('MediaEditor.Redaction.Hide')}
++        </LargeButton>
++        <div class="media-editor__redaction-status" role="status">
++          <Show when={mediaState.redactions.length} fallback={<Show when={redactionStatus()}>{(status) => i18n(status())}</Show>}>
++            {i18n('MediaEditor.Redaction.Review')}
++          </Show>
++        </div>
++        <Space amount="16px" />
++      </Show>
+       <div
+         style={{
+           transition: 'opacity .2s',
 diff --git a/src/components/popups/newMedia.tsx b/src/components/popups/newMedia.tsx
-index a28b5b9..5183f0e 100644
+index a28b5b9..6f34e2b 100644
 --- a/src/components/popups/newMedia.tsx
 +++ b/src/components/popups/newMedia.tsx
 @@ -1400,7 +1400,7 @@ export default function showNewMediaPopup(
@@ -19,167 +456,28 @@ index a28b5b9..5183f0e 100644
              hideActiveActionsMenu();
              MarkupTooltip.getInstance().hide();
  
-@@ -2101,6 +2102,13 @@ export default function showNewMediaPopup(
-           });
-         }
- 
-+        const redactAction = !isVideo && !params.isAnimated && !params.editResult &&
-+          !isEditing() && !richMessageInsert && !ephemeralComposer && !willAttach.stars &&
-+          file.size <= 25 * 1024 * 1024 && /^image\/(png|jpeg|webp)$/.test(file.type)
-+          ? ButtonElement(itemCls, {icon: 'lock', ariaLabel: 'Popup.Attach.HidePersonalData', noRipple: true})
-+          : undefined;
-+        redactAction?.addEventListener('click', () => redactAttachment(file, params));
-+
-         let spoilerToggle: HTMLElement | undefined;
-         if(!willAttach.stars) {
-           const toggle = Modes.a11y ?
-@@ -2140,7 +2148,7 @@ export default function showNewMediaPopup(
-           });
-         }
- 
--        actions.append(...[cancelBtn, equalizeIcon, spoilerToggle, deleteIcon].filter((el): el is HTMLElement => !!el));
-+        actions.append(...[cancelBtn, equalizeIcon, redactAction, spoilerToggle, deleteIcon].filter((el): el is HTMLElement => !!el));
- 
-         actions.style.left = bcr.left + bcr.width / 2 + 'px';
-         actions.style.top = bcr.bottom + 'px';
-@@ -2210,6 +2218,34 @@ export default function showNewMediaPopup(
-     return promise;
-   }
- 
-+  async function redactAttachment(file: File, params: SendFileParams) {
-+    if(context.destroyed || isMediaEditorOpen || send.isPending() || !willAttach.sendFileDetails.includes(params)) return;
-+    hideActiveActionsMenu();
-+    isMediaEditorOpen = true;
-+    updateConfirmLock();
-+    const controller = new AbortController();
-+    context.middlewareHelper.get().onDestroy(() => controller.abort());
-+    try {
-+      const {editScreenshot} = await import('@components/popups/screenshotRedactor');
-+      if(controller.signal.aborted) return;
-+      const title = i18n('Popup.Attach.HidePersonalData').textContent!;
-+      const cancel = i18n('Cancel').textContent!;
-+      const result = await editScreenshot(file, params.itemDiv.ownerDocument, title, cancel, controller.signal);
-+      if(!result || context.destroyed) return;
-+      const index = files.indexOf(file);
-+      if(index === -1) return;
-+      if(spoileredFiles.has(file)) spoileredFiles.add(result);
-+      files[index] = result;
-+      refocusedFile = result;
-+      await attachFiles();
-+    } catch {
-+      if(!context.destroyed) toastNew({langPackKey: 'Popup.Attach.RedactionUnavailable'});
-+    } finally {
-+      isMediaEditorOpen = false;
-+      if(!context.destroyed) updateConfirmLock();
-+    }
-+  }
-+
-   function removeFile(params: SendFileParams) {
-     const idx = files.findIndex((file) => file === params.file);
-     if(idx < 0 || send.isPending()) return;
-@@ -3402,7 +3438,7 @@ export default function showNewMediaPopup(
-     const render = ++lastRender;
-     setMovesUnavailable(true);
-     cancelDrags();
--    Promise.all(promises).then(() => {
-+    return Promise.all(promises).then(() => {
-       if(context.destroyed) {
-         return false;
-       }
-diff --git a/src/components/popups/screenshotRedactor.ts b/src/components/popups/screenshotRedactor.ts
-new file mode 100644
-index 0000000..a7978a3
---- /dev/null
-+++ b/src/components/popups/screenshotRedactor.ts
-@@ -0,0 +1,78 @@
-+export function editScreenshot(file: File, doc: Document, title: string, closeLabel: string, signal: AbortSignal) {
-+  return new Promise<File | undefined>((resolve, reject) => {
-+    if(signal.aborted) {
-+      resolve(undefined);
-+      return;
-+    }
-+
-+    const url = new URL('./screenshot-redactor/index.html', doc.baseURI);
-+    const dialog = doc.createElement('dialog');
-+    const close = doc.createElement('button');
-+    const frame = doc.createElement('iframe');
-+    const channel = new MessageChannel();
-+    const win = doc.defaultView!;
-+    let timer: number | undefined;
-+    close.type = 'button';
-+    close.className = 'btn-primary btn-color-primary';
-+    close.textContent = closeLabel;
-+    frame.title = title;
-+    frame.referrerPolicy = 'no-referrer';
-+    frame.sandbox.add('allow-scripts', 'allow-same-origin');
-+    dialog.setAttribute('aria-label', title);
-+    dialog.style.cssText = 'inline-size:min(96vw,72rem);max-inline-size:none;border:0;border-radius:12px;padding:8px;background:#15182a;color:white';
-+    close.style.marginBlockEnd = '8px';
-+    frame.style.cssText = 'display:block;border:0;inline-size:100%;block-size:min(76dvh,48rem)';
-+
-+    const cleanup = () => {
-+      signal.removeEventListener('abort', onAbort);
-+      win.clearTimeout(timer);
-+      channel.port1.close();
-+      channel.port2.close();
-+      dialog.close();
-+      dialog.remove();
-+    };
-+    const cancel = () => {
-+      cleanup();
-+      resolve(undefined);
-+    };
-+    const fail = () => {
-+      cleanup();
-+      reject(new Error('Screenshot editor unavailable'));
-+    };
-+    const onAbort = () => cancel();
-+
-+    channel.port1.onmessage = ({data}) => {
-+      if(data?.kind === 'ready') {
-+        win.clearTimeout(timer);
-+      } else if(data?.kind === 'apply' && data.blob instanceof Blob && data.blob.type === 'image/png' && data.blob.size > 0) {
-+        const output = new File([data.blob], 'screenshot-redacted.png', {type: 'image/png'});
-+        cleanup();
-+        resolve(output);
-+      }
-+    };
-+
-+    frame.addEventListener('load', () => {
-+      try {
-+        const source = file.slice(0, file.size, file.type);
-+        frame.contentWindow?.postMessage({kind: 'open-screenshot', source}, url.origin, [channel.port2]);
-+      } catch {
-+        fail();
-+      }
-+    }, {once: true});
-+    close.addEventListener('click', cancel, {once: true});
-+    dialog.addEventListener('cancel', (event) => {
-+      event.preventDefault();
-+      cancel();
-+    });
-+    signal.addEventListener('abort', onAbort, {once: true});
-+    timer = win.setTimeout(fail, 15000);
-+    frame.src = url.href;
-+    dialog.append(close, frame);
-+    doc.body.append(dialog);
-+    try {
-+      dialog.showModal();
-+    } catch {
-+      fail();
-+    }
-+  });
-+}
+@@ -2083,6 +2084,8 @@ export default function showNewMediaPopup(
+               mediaType: isVideo ? 'video' : 'image',
+               mediaSrc,
+               getMediaBlob: async() => file,
++              canRedactScreenshot: !isVideo && !params.isAnimated && file.size <= 25 * 1024 * 1024 &&
++                /^image\/(png|jpeg|webp)$/.test(file.type),
+               managers: context.managers,
+               imageType: 'image/jpeg',
+               imageQuality: file.size > PHOTO_HEAVY_BYTES ? PHOTO_COMPRESSED_QUALITY : undefined,
 diff --git a/src/lang.ts b/src/lang.ts
-index 2562186..fa6c7d3 100644
+index 2562186..bd53660 100644
 --- a/src/lang.ts
 +++ b/src/lang.ts
-@@ -589,6 +589,8 @@ const lang = {
-   'Popup.Attach.RemoveSpoilers': 'Remove all spoilers',
-   'Popup.Attach.MoveEarlier': 'Move earlier',
-   'Popup.Attach.MoveLater': 'Move later',
-+  'Popup.Attach.HidePersonalData': 'Hide personal data',
-+  'Popup.Attach.RedactionUnavailable': 'Could not open this screenshot in the redactor.',
-   'Popup.Attach.FileActions': 'File actions',
-   'Popup.Attach.ItemPosition': '%1$s, %2$d of %3$d',
-   'Popup.Attach.Moved': 'Moved to %1$d of %2$d',
+@@ -1461,6 +1461,11 @@ const lang = {
+   'MediaEditor.Brushes.Neon': 'Neon',
+   'MediaEditor.Brushes.Blur': 'Blur',
+   'MediaEditor.Brushes.Eraser': 'Eraser',
++  'MediaEditor.Redaction.Hide': 'Hide personal data',
++  'MediaEditor.Redaction.Scanning': 'Looking for personal data on this device…',
++  'MediaEditor.Redaction.NoMatches': 'No personal data found. You can still cover it with the pen.',
++  'MediaEditor.Redaction.Unavailable': 'Could not scan this photo. You can still cover it with the pen.',
++  'MediaEditor.Redaction.Review': 'Masks applied. Check the photo before sending.',
+   'MediaEditor.RecentlyUsed': 'Recently Used',
+   'MediaEditor.StickerSets': 'Sticker sets',
+   'MediaEditor.Adjustments.Enhance': 'Enhance',
