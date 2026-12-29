@@ -1,0 +1,31 @@
+name: Build Web K for local test-account sign-in
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webk-local-review-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned public sources and test toolchain
+        shell: bash
+        run: bash prepare.sh
+      - name: Build the patched client without network access
+        shell: bash
+        run: bash assemble.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: webk-local-review-build
+          retention-days: 1
+          if-no-files-found: error
+          path: evidence/webk-client.tgz
