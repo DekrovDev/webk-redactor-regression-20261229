@@ -14,6 +14,10 @@ test('uses the Draw tab to redact and send an attachment', async({page}) => {
       const {chatStub} = await window.e2eImport('/src/components/popupSandbox/fixtures.ts');
       const {useMockManagers} = await window.e2eImport('/src/components/popupSandbox/environment.ts');
       const {makeSendingChat} = await window.e2eImport('/src/components/popupSandbox/stories/misc.ts');
+      const {default: i18n} = await window.e2eImport('/src/lib/langPack.ts');
+      for(const key of i18n.strings.keys()) {
+        if(key.startsWith('MediaEditor.Redaction.')) i18n.strings.delete(key);
+      }
       useMockManagers();
       const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
       open(makeSendingChat(chatStub), [new File([bytes], 'synthetic-original.png', {type: 'image/png'})], 'media');
