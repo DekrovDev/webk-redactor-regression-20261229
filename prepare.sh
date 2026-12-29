@@ -16,7 +16,7 @@ tar -xzf "$GITHUB_WORKSPACE/redactor-runtime.tgz" -C "$source_dir/public/screens
 cp "$GITHUB_WORKSPACE/popupSandboxScreenshotRedactor.spec.ts" "$source_dir/e2e/"
 
 docker build --tag webk-verifier:local - <<'DOCKER'
-FROM mcr.microsoft.com/playwright:v1.61.1-noble@sha256:b5812704e1824d08f16c4abef84dc9b8ad43a28777221e1b1a9679d0f763149f
+FROM mcr.microsoft.com/playwright@sha256:cf0daee9b994042e011bc29f20cdff1a9f682a039b43fcd738f7d8a9d3bcd9d6
 RUN curl --fail --silent --show-error https://nodejs.org/dist/v24.19.0/node-v24.19.0-linux-x64.tar.xz -o /tmp/node.tar.xz && \
     echo '14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647  /tmp/node.tar.xz' | sha256sum -c && \
     mkdir -p /opt/toolchain && tar -xJf /tmp/node.tar.xz --strip-components=1 -C /opt/toolchain && \
