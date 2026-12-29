@@ -39,7 +39,9 @@ test('uses the Draw tab to redact and send an attachment', async({page}) => {
   await expect(maskCanvas).toHaveCount(0);
   await editor.getByRole('button', {name: 'Redo', exact: true}).click();
   await expect(maskCanvas).toBeVisible();
-  await editor.locator('.media-editor__topbar-done').click();
+  const done = editor.locator('.media-editor__finish-button');
+  await expect(done).toBeEnabled();
+  await done.click();
   await expect(editor).toHaveCount(0, {timeout: 18_000});
   await expect(send).toBeEnabled();
   await page.evaluate(() => window.popupSandbox.calls().splice(0));

@@ -243,7 +243,7 @@ index 66c8869..ecb9e8e 100644
    const processedLayers = unwrap(resizableLayers).map(layer => ({
      ...layer,
 diff --git a/src/components/mediaEditor/finalRender/renderToVideoGIF.ts b/src/components/mediaEditor/finalRender/renderToVideoGIF.ts
-index e792c9f..d974b92 100644
+index e792c9f..969412c 100644
 --- a/src/components/mediaEditor/finalRender/renderToVideoGIF.ts
 +++ b/src/components/mediaEditor/finalRender/renderToVideoGIF.ts
 @@ -5,6 +5,7 @@ import noop from '@helpers/noop';
@@ -258,7 +258,7 @@ index e792c9f..d974b92 100644
    ctx: CanvasRenderingContext2D;
    imageCanvas: HTMLCanvasElement;
    brushCanvas: HTMLCanvasElement;
-+  redactions: Redaction[];
++  redactions?: Redaction[];
    resultCanvas: HTMLCanvasElement;
  };
  
@@ -305,7 +305,7 @@ index 5e2e2b9..d53f794 100644
      position: absolute;
      top: 0;
 diff --git a/src/components/mediaEditor/mediaEditor.tsx b/src/components/mediaEditor/mediaEditor.tsx
-index caacd86..0bd15e9 100644
+index caacd86..6e6c94e 100644
 --- a/src/components/mediaEditor/mediaEditor.tsx
 +++ b/src/components/mediaEditor/mediaEditor.tsx
 @@ -42,6 +42,7 @@ export type MediaEditorProps = {
@@ -316,6 +316,15 @@ index caacd86..0bd15e9 100644
  };
  
  export function MediaEditor(props: MediaEditorProps) {
+@@ -159,7 +160,7 @@ export function MediaEditor(props: MediaEditorProps) {
+           {(() => {
+             // Need to be inside context
+             const handleFinish = withCurrentOwner(async() => {
+-              if(isFinishing || isClosing) return;
++              if(isFinishing || isClosing || editorState.isScanningScreenshot) return;
+               isFinishing = true;
+ 
+               const result = await createFinalResult()
 diff --git a/src/components/mediaEditor/redactions.ts b/src/components/mediaEditor/redactions.ts
 new file mode 100644
 index 0000000..ec2d10d
@@ -354,7 +363,7 @@ index 0000000..ec2d10d
 +  ctx.restore();
 +}
 diff --git a/src/components/mediaEditor/tabs/brushTab.tsx b/src/components/mediaEditor/tabs/brushTab.tsx
-index b3c4c9d..bae0e4c 100644
+index b3c4c9d..ac66fef 100644
 --- a/src/components/mediaEditor/tabs/brushTab.tsx
 +++ b/src/components/mediaEditor/tabs/brushTab.tsx
 @@ -4,9 +4,11 @@ import {BrushType, MediaEditorState, useMediaEditorContext} from '@components/me
@@ -371,7 +380,7 @@ index b3c4c9d..bae0e4c 100644
  import {createStoredValue, Optional} from '../createStoredValue';
  import {brushDefaults} from '../utils';
  
-@@ -14,7 +16,39 @@ const brushSizeMin = 2;
+@@ -14,7 +16,42 @@ const brushSizeMin = 2;
  const brushSizeMax = 32;
  
  export default function BrushTab() {
@@ -379,13 +388,15 @@ index b3c4c9d..bae0e4c 100644
 +  const {actions, canRedactScreenshot, editorState, getMediaBlob, mediaState, mediaType} = useMediaEditorContext()!;
 +  const [redactionStatus, setRedactionStatus] = createSignal<LangPackKey>();
 +  const redactionController = new AbortController();
++  let ownsScan = false;
 +  onCleanup(() => {
 +    redactionController.abort();
-+    editorState.isScanningScreenshot = false;
++    if(ownsScan) editorState.isScanningScreenshot = false;
 +  });
 +
 +  async function redactScreenshot() {
 +    if(editorState.isScanningScreenshot || mediaState.redactions.length || !editorState.mediaSize) return;
++    ownsScan = true;
 +    editorState.isScanningScreenshot = true;
 +    setRedactionStatus('MediaEditor.Redaction.Scanning');
 +    const signal = redactionController.signal;
@@ -407,12 +418,13 @@ index b3c4c9d..bae0e4c 100644
 +      if(!signal.aborted) setRedactionStatus('MediaEditor.Redaction.Unavailable');
 +    } finally {
 +      if(!signal.aborted) editorState.isScanningScreenshot = false;
++      ownsScan = false;
 +    }
 +  }
  
    const savedBrushColors = {
      pen: createStoredColor(['colorByBrush', 'pen'], '#fe4438'),
-@@ -104,6 +138,22 @@ export default function BrushTab() {
+@@ -104,6 +141,22 @@ export default function BrushTab() {
  
    return (
      <>
