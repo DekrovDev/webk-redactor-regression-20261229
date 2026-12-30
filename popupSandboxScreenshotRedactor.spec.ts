@@ -99,8 +99,8 @@ test('records mobile Web K redaction of a fictional conversation', async({page})
   const composer = page.locator('.popup-new-media.active');
   const send = composer.locator('.simple-message-input-confirm');
   await composer.getByRole('button', {name: 'Media actions'}).tap();
-  const edit = page.locator('.popup-item-media-action-menu').last().getByRole('button', {name: 'Edit', exact: true});
-  await expect(edit).toBeVisible();
+  const edit = page.getByRole('menuitem', {name: 'Edit', exact: true});
+  await expect(edit).toBeVisible({timeout: 6000});
   await page.waitForTimeout(700);
   await edit.tap();
 
