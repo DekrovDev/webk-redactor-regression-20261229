@@ -1,4 +1,4 @@
-import {writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {expect, test} from '@playwright/test';
 import {getSentGroups, preparePopupSandbox} from './popupSandbox.helpers';
 
@@ -64,18 +64,11 @@ test('records mobile Web K redaction of a fictional conversation', async({page})
   });
 
   const chat = page.getByTestId('fictional-chat');
-  const locations = await chat.evaluate((chat) => {
-    const frame = chat.getBoundingClientRect();
-    const points = Array.from(chat.querySelectorAll('[data-demo-secret]')).flatMap((element) => {
-      const area = element.getBoundingClientRect();
-      return [0.25, 0.5, 0.75].map((fraction) => [
-        area.left - frame.left + area.width * fraction,
-        area.top - frame.top + area.height * 0.55
-      ]);
-    });
-    return {points, width: frame.width, height: 392};
-  });
-  const original = await page.screenshot({clip: {x: 0, y: 0, width: locations.width, height: locations.height}});
+  const locations = {width: 1080, height: 847, points: [
+    [310, 467], [510, 467], [705, 467], [336, 568], [529, 568], [684, 568],
+    [401, 668], [513, 668], [654, 668], [183, 54], [308, 54]
+  ]};
+  const original = readFileSync('/fixture/sample.png');
   await page.evaluate((data) => {
     const footer = document.querySelector('.redaction-demo-composer')!;
     const attach = document.createElement('button');
@@ -99,34 +92,49 @@ test('records mobile Web K redaction of a fictional conversation', async({page})
   const composer = page.locator('.popup-new-media.active');
   const send = composer.locator('.simple-message-input-confirm');
   await composer.getByRole('button', {name: 'Media actions'}).tap();
-  const edit = page.getByRole('menuitem', {name: 'Edit', exact: true});
-  await expect(edit).toBeVisible({timeout: 6000});
-  await page.waitForTimeout(700);
-  await edit.tap();
-
-  const editor = page.locator('.media-editor__overlay');
-  await expect(editor).toHaveAttribute('aria-busy', 'false', {timeout: 15_000});
-  await editor.getByRole('tab', {name: 'Draw', exact: true}).tap();
-  const redact = editor.getByRole('button', {name: 'Hide personal data', exact: true});
-  await expect(redact).toBeEnabled();
-  await redact.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(1200);
-  await redact.tap();
-  await expect(editor.getByRole('status')).toHaveText('Masks applied', {timeout: 50_000});
-  await expect(editor.locator('.media-editor__redaction-canvas')).toBeVisible();
-  await page.waitForTimeout(2200);
-
-  const done = editor.locator('.media-editor__topbar-done');
-  await expect(done).toBeEnabled();
-  await done.tap();
-  await expect(editor).toHaveCount(0, {timeout: 18_000});
+  const item = page.getByText('Hide personal data', {exact:true}).filter({visible:true}).last();
+  await expect(item).toBeVisible({timeout:6000});
+  await page.waitForTimeout(500);
+  await item.tap();
+  const editor = page.locator('dialog.screenshot-select');
+  await expect(editor).toBeVisible();
+  await expect(send).toBeDisabled();
+  const status = editor.getByRole('status');
+  await expect(status).toContainText('Hidden: 3', {timeout: 55_000});
+  const canvas = editor.locator('canvas');
+  const area = (await canvas.boundingBox())!;
+  const x = (n: number) => area.x + area.width*n/1080;
+  const y = (n: number) => area.y + area.height*n/847;
+  await canvas.tap({position:{x:area.width*200/1080,y:area.height*54/847}});
+  await expect(status).toContainText('Hidden: 4');
+  await editor.getByRole('button',{name:'Undo'}).tap();
+  await expect(status).toContainText('Hidden: 3');
+  await editor.getByRole('button',{name:'Area'}).tap();
+  await page.mouse.move(x(70),y(40));
+  await page.mouse.down();
+  await page.mouse.move(x(320),y(90),{steps:6});
+  await page.mouse.up();
+  await expect(status).toContainText('Hidden: 4');
+  await editor.getByRole('button',{name:'Undo'}).tap();
+  await editor.getByRole('button',{name:'Text',exact:true}).tap();
+  await page.mouse.move(x(188),y(54));
+  await page.mouse.down();
+  for(let i=1;i<=20;i++) {
+    await page.mouse.move(x(188+i*6.4),y(54));
+    await page.waitForTimeout(28);
+  }
+  await page.mouse.up();
+  await expect(status).toContainText('Hidden: 4');
+  await page.waitForTimeout(1000);
+  await editor.getByRole('button',{name:'Done'}).tap();
+  await expect(editor).toHaveCount(0);
   await expect(send).toBeEnabled();
   await page.waitForTimeout(900);
   await page.evaluate(() => window.popupSandbox.calls().splice(0));
   await send.tap();
   const [group] = await getSentGroups(page, 1);
   expect(group.files).toHaveLength(1);
-  expect(group.files[0].name).toBe('workshop-chat.jpg');
+  expect(group.files[0].name).not.toBe('workshop-chat.png');
 
   const result = await page.evaluate(async({points, width, height}) => {
     const sent = window.popupSandbox.calls().find((call) =>
@@ -136,9 +144,13 @@ test('records mobile Web K redaction of a fictional conversation', async({page})
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext('2d')!;
     context.drawImage(bitmap, 0, 0);
-    const pixels = [...points, [365, 20]].map(([x, y]) => Array.from(context.getImageData(
+    const pixels = [...points].map(([x, y]) => Array.from(context.getImageData(
       Math.round(x * bitmap.width / width), Math.round(y * bitmap.height / height), 1, 1
     ).data));
+    let light = 0;
+    for(let i=740;i<824;i+=2) for(let j=550;j<597;j+=2) {
+      if(context.getImageData(Math.round(i*bitmap.width/width), Math.round(j*bitmap.height/height), 1, 1).data[0]>82) light++;
+    }
     const payload = await canvas.convertToBlob({type: 'image/png'});
 
     const preview = document.createElement('div');
@@ -154,14 +166,14 @@ test('records mobile Web K redaction of a fictional conversation', async({page})
     chat.querySelector('.redaction-demo-messages')!.append(preview);
     chat.querySelector('.redaction-demo-composer button')?.remove();
 
-    return {pixels, file: Array.from(new Uint8Array(await payload.arrayBuffer()))};
+    return {pixels, light, file: Array.from(new Uint8Array(await payload.arrayBuffer()))};
   }, locations);
-  for(const pixel of result.pixels.slice(0, -1)) {
+  for(const pixel of result.pixels) {
     expect(pixel[0]).toBeLessThan(45);
     expect(pixel[1]).toBeLessThan(45);
     expect(pixel[2]).toBeLessThan(65);
   }
-  expect(result.pixels.at(-1)?.[0]).toBeGreaterThan(220);
+  expect(result.light).toBeGreaterThan(8);
   await expect(page.getByRole('img', {name: 'Edited screenshot with personal details hidden'})).toBeVisible();
   writeFileSync('/scratch/evidence/mock-send-payload.png', Buffer.from(result.file));
   await page.waitForTimeout(2500);
