@@ -92,7 +92,7 @@ test('records mobile Web K redaction of a fictional conversation', async({page})
   const composer = page.locator('.popup-new-media.active');
   const send = composer.locator('.simple-message-input-confirm');
   await composer.getByRole('button', {name: 'Media actions'}).tap();
-  const item = page.getByText('Hide personal data', {exact:true}).filter({visible:true}).last();
+  const item = page.getByRole('menuitem', {name:'Hide personal data', exact:true});
   await expect(item).toBeVisible({timeout:6000});
   await page.waitForTimeout(500);
   await item.tap();
